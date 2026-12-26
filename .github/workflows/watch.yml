@@ -1,0 +1,56 @@
+name: Site watch
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: 'Send a single labeled test alert (email + webhook)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: site-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Site watch
+        env:
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          GROK_WEBHOOK_SECRET: ${{ secrets.GROK_WEBHOOK_SECRET }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ "${{ inputs.test_alert }}" = "true" ]; then
+            python3 watch.py --test-alert
+          else
+            python3 watch.py
+          fi
+
+      - name: Commit state and heartbeat
+        if: inputs.test_alert != true
+        run: |
+          git config user.name "site-watch[bot]"
+          git config user.email "site-watch[bot]@users.noreply.github.com"
+          git add state.json heartbeat.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update site-watch state [skip ci]"
+            git pull --rebase origin main || true
+            git push origin main
+          fi
